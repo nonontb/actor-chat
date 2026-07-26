@@ -1,0 +1,6 @@
+-- rooms
+CREATE TABLE rooms (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    name        TEXT NOT NULL UNIQUE,
+    created_at  TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
