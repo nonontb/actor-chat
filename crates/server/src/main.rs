@@ -1,0 +1,67 @@
+mod config;
+mod error;
+mod password;
+mod routes;
+
+use crate::error::handle_rejection;
+use crate::routes::chat_actor::ChatHandle;
+use crate::routes::user::UserHandle;
+use warp::Filter;
+use dotenv::dotenv;
+use std::env;
+use tokio::signal;
+use tokio::sync::oneshot;
+use tracing_subscriber::EnvFilter;
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    dotenv().ok();
+    //Init logs - default trace
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("trace")),
+        )
+        .with_writer(std::io::stdout)
+        .init();
+
+    let (ctrl_c_tx, ctrl_c_rx) = oneshot::channel::<()>();
+    let ctrl_c_signal = async move {
+        let _ = ctrl_c_rx.await;
+
+        tracing::info!("Doing gracefully shutdown ! ")
+    };
+
+    let crtl_c_task = tokio::spawn(async move {
+        if let Err(e) = signal::ctrl_c().await {
+            tracing::warn!("Failed to receive ctrl-c terminaison: {}", e);
+            return;
+        }
+        let _ = ctrl_c_tx.send(());
+    });
+
+    let server_config = config::ServerConfig::new(
+        env::var("HOST")?.as_str(),
+        env::var("PORT")?.parse::<u16>()?,
+    );
+
+    let user_handle = UserHandle::new().await?;
+    let chat_handle = ChatHandle::new().await?;
+
+    let server = warp::serve(routes::all_routes(user_handle, chat_handle).recover(handle_rejection))
+        .bind(server_config.addr())
+        .await
+        .graceful(ctrl_c_signal);
+
+    println!(
+        "Server running on : http://{}::{}",
+        server_config.addr().ip(),
+        server_config.addr().port()
+    );
+
+    server.run().await;
+
+    crtl_c_task.await?;
+
+    tracing::info!("Server shutdown ");
+    Ok(())
+}
