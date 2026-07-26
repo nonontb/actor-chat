@@ -1,0 +1,4 @@
+# Include only what the Dockerfile needs
+**
+!target/release/server
+!migrations/
