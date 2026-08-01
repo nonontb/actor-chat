@@ -1,0 +1,14 @@
+services:
+  server:
+    build: .
+    ports:
+      - "${PORT:-8888}:8888"
+    environment:
+      HOST: "0.0.0.0"
+      PORT: "8888"
+      DATABASE_URL: "sqlite:/data/chat.db"
+    volumes:
+      - chat_data:/data
+
+volumes:
+  chat_data:
