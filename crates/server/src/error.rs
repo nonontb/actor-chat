@@ -3,7 +3,6 @@ use db::error::DBError;
 use std::convert::Infallible;
 use std::env::VarError;
 use thiserror::Error;
-use tracing;
 use warp::{
     Rejection, http,
     reject::Reject,

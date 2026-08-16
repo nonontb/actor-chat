@@ -16,7 +16,7 @@ impl Sqlite {
         sqlx::migrate!("../../migrations")
             .run(&pool)
             .await
-            .map_err(|err| DBError::MigrationError(err))?;
+            .map_err(DBError::MigrationError)?;
 
         Ok(Self { pool })
     }

@@ -60,7 +60,7 @@ impl RoomRepository for Sqlite {
         .await?
         .ok_or(DBError::NoRecord {
             field: String::from("name"),
-            value: format!("{name}"),
+            value: name.to_string(),
         })
     }
 }

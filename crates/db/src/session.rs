@@ -53,7 +53,7 @@ impl SessionRepository for Sqlite {
         if res.rows_affected() == 0 {
             return Err(DBError::NoRecord {
                 field: String::from("session"),
-                value: String::from(format!("{id}")),
+                value: id.to_string(),
             });
         }
         Ok(res.rows_affected())

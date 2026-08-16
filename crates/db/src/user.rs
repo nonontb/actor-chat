@@ -39,9 +39,9 @@ impl UserRepository for Sqlite {
         )
         .fetch_one(&self.pool)
         .await
-        .map_err(|e| DBError::DatabaseError(e))?;
+        .map_err(DBError::DatabaseError)?;
 
-        Ok(row.into())
+        Ok(row)
     }
 
     async fn find_by_login(&self, login: &str) -> Result<User, DBError> {
@@ -55,7 +55,7 @@ impl UserRepository for Sqlite {
         .await?
         .ok_or(DBError::NoRecord {
             field: String::from("login"),
-            value: String::from(format!("{login}")),
+            value: login.to_string(),
         })
     }
 
@@ -85,7 +85,7 @@ impl UserRepository for Sqlite {
         if res.rows_affected() == 0 {
             return Err(DBError::NoRecord {
                 field: String::from("login"),
-                value: String::from(format!("{}", user.login)),
+                value: user.login.to_string(),
             });
         }
         Ok(res.rows_affected())
