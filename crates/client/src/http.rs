@@ -1,4 +1,4 @@
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use reqwest::Client;
 use serde::Deserialize;
 
@@ -19,12 +19,7 @@ pub struct Session {
     pub token: String,
 }
 
-pub async fn register(
-    client: &Client,
-    base_url: &str,
-    login: &str,
-    password: &str,
-) -> Result<()> {
+pub async fn register(client: &Client, base_url: &str, login: &str, password: &str) -> Result<()> {
     let res = client
         .post(format!("{base_url}/user/register"))
         .json(&serde_json::json!({
@@ -45,7 +40,12 @@ pub async fn register(
     Ok(())
 }
 
-pub async fn login(client: &Client, base_url: &str, login: &str, password: &str) -> Result<Session> {
+pub async fn login(
+    client: &Client,
+    base_url: &str,
+    login: &str,
+    password: &str,
+) -> Result<Session> {
     let res = client
         .post(format!("{base_url}/user/login"))
         .json(&serde_json::json!({

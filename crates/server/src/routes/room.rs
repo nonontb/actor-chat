@@ -53,23 +53,25 @@ pub fn room_route(
             .and(warp::get())
             .and(with_auth(sender))
             .and(warp::any().map(move || chat_handle.clone()))
-            .and_then(|_session: ValidSession, chat_handle: ChatHandle| async move {
-                let (tx, rx) = oneshot::channel();
-                chat_handle
-                    .sender
-                    .send(ChatMessage::ListRooms { reply_to: tx })
-                    .await
-                    .map_err(|_| warp::reject::custom(ActorError::ActorDropped))?;
+            .and_then(
+                |_session: ValidSession, chat_handle: ChatHandle| async move {
+                    let (tx, rx) = oneshot::channel();
+                    chat_handle
+                        .sender
+                        .send(ChatMessage::ListRooms { reply_to: tx })
+                        .await
+                        .map_err(|_| warp::reject::custom(ActorError::ActorDropped))?;
 
-                rx.await
-                    .map_err(|_| warp::reject::custom(ActorError::ChannelDropped))?
-                    .map(|rooms| {
-                        let body: Vec<RoomResponse> =
-                            rooms.into_iter().map(RoomResponse::from).collect();
-                        warp::reply::json(&body)
-                    })
-                    .map_err(warp::reject::custom)
-            })
+                    rx.await
+                        .map_err(|_| warp::reject::custom(ActorError::ChannelDropped))?
+                        .map(|rooms| {
+                            let body: Vec<RoomResponse> =
+                                rooms.into_iter().map(RoomResponse::from).collect();
+                            warp::reply::json(&body)
+                        })
+                        .map_err(warp::reject::custom)
+                },
+            )
     };
 
     // GET /my-rooms — rooms the authenticated user has joined
@@ -80,26 +82,28 @@ pub fn room_route(
             .and(warp::get())
             .and(with_auth(sender))
             .and(warp::any().map(move || chat_handle.clone()))
-            .and_then(|session: ValidSession, chat_handle: ChatHandle| async move {
-                let (tx, rx) = oneshot::channel();
-                chat_handle
-                    .sender
-                    .send(ChatMessage::ListMyRooms {
-                        login: session.login,
-                        reply_to: tx,
-                    })
-                    .await
-                    .map_err(|_| warp::reject::custom(ActorError::ActorDropped))?;
+            .and_then(
+                |session: ValidSession, chat_handle: ChatHandle| async move {
+                    let (tx, rx) = oneshot::channel();
+                    chat_handle
+                        .sender
+                        .send(ChatMessage::ListMyRooms {
+                            login: session.login,
+                            reply_to: tx,
+                        })
+                        .await
+                        .map_err(|_| warp::reject::custom(ActorError::ActorDropped))?;
 
-                rx.await
-                    .map_err(|_| warp::reject::custom(ActorError::ChannelDropped))?
-                    .map(|rooms| {
-                        let body: Vec<RoomResponse> =
-                            rooms.into_iter().map(RoomResponse::from).collect();
-                        warp::reply::json(&body)
-                    })
-                    .map_err(warp::reject::custom)
-            })
+                    rx.await
+                        .map_err(|_| warp::reject::custom(ActorError::ChannelDropped))?
+                        .map(|rooms| {
+                            let body: Vec<RoomResponse> =
+                                rooms.into_iter().map(RoomResponse::from).collect();
+                            warp::reply::json(&body)
+                        })
+                        .map_err(warp::reject::custom)
+                },
+            )
     };
 
     // POST /room — find-or-create a room (same semantics as WS Join)

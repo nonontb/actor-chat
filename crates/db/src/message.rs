@@ -27,8 +27,12 @@ pub trait MessageRepository {
         limit: u32,
     ) -> Result<Vec<Message>, DBError>;
     /// Messages posted strictly after `since` (SQLite TEXT datetime), capped at `limit`.
-    async fn find_since(&self, room_id: i64, since: &str, limit: u32)
-        -> Result<Vec<Message>, DBError>;
+    async fn find_since(
+        &self,
+        room_id: i64,
+        since: &str,
+        limit: u32,
+    ) -> Result<Vec<Message>, DBError>;
 }
 
 #[async_trait]

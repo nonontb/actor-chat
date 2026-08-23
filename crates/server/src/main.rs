@@ -6,12 +6,12 @@ mod routes;
 use crate::error::handle_rejection;
 use crate::routes::chat_actor::ChatHandle;
 use crate::routes::user::UserHandle;
-use warp::Filter;
 use dotenv::dotenv;
 use std::env;
 use tokio::signal;
 use tokio::sync::oneshot;
 use tracing_subscriber::EnvFilter;
+use warp::Filter;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -47,10 +47,11 @@ async fn main() -> anyhow::Result<()> {
     let user_handle = UserHandle::new().await?;
     let chat_handle = ChatHandle::new().await?;
 
-    let server = warp::serve(routes::all_routes(user_handle, chat_handle).recover(handle_rejection))
-        .bind(server_config.addr())
-        .await
-        .graceful(ctrl_c_signal);
+    let server =
+        warp::serve(routes::all_routes(user_handle, chat_handle).recover(handle_rejection))
+            .bind(server_config.addr())
+            .await
+            .graceful(ctrl_c_signal);
 
     println!(
         "Server running on : http://{}::{}",

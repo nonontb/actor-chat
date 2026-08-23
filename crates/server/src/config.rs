@@ -48,4 +48,3 @@ mod test {
         assert_eq!(expected_addr, ServerConfig::new("192.168.1.50", 9090));
     }
 }
-

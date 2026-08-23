@@ -1,8 +1,8 @@
 use crate::routes::chat::chat_route;
 use crate::routes::chat_actor::ChatHandle;
 use crate::routes::room::room_route;
-use crate::routes::{health_route, user::user_route};
 use crate::routes::user::UserHandle;
+use crate::routes::{health_route, user::user_route};
 
 use warp::{Filter, Rejection, Reply};
 

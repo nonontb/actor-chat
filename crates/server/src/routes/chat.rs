@@ -201,7 +201,8 @@ async fn reconnect(
         })
         .await
         .map_err(|_| crate::error::ActorError::ActorDropped)?;
-    rx.await.map_err(|_| crate::error::ActorError::ChannelDropped)?
+    rx.await
+        .map_err(|_| crate::error::ActorError::ChannelDropped)?
 }
 
 async fn join(

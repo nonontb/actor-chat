@@ -34,7 +34,10 @@ pub fn with_auth(
                 let (tx, rx) = oneshot::channel::<Result<ValidSession, ActorError>>();
 
                 sender
-                    .send(UserMessage::ValidateToken { reply_to: tx, token })
+                    .send(UserMessage::ValidateToken {
+                        reply_to: tx,
+                        token,
+                    })
                     .await
                     .map_err(|_| warp::reject::custom(ActorError::ActorDropped))?;
 

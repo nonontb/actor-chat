@@ -5,18 +5,11 @@ use serde::{Deserialize, Serialize};
 #[serde(tag = "type")]
 pub enum ClientEvent {
     /// Join a room by name. Creates the room if it does not exist yet.
-    Join {
-        room_name: String,
-    },
+    Join { room_name: String },
     /// Permanently leave a room. Deletes the room if this is the last member.
-    Leave {
-        room_id: i64,
-    },
+    Leave { room_id: i64 },
     /// Send a message to a room the user has joined.
-    Message {
-        room_id: i64,
-        content: String,
-    },
+    Message { room_id: i64, content: String },
     /// Request paginated history for a room.
     History {
         room_id: i64,
@@ -38,21 +31,14 @@ pub enum ChatEvent {
         at: String,
     },
     /// Acknowledgement: user successfully joined a room.
-    Joined {
-        room_id: i64,
-        room_name: String,
-    },
+    Joined { room_id: i64, room_name: String },
     /// Acknowledgement: user successfully left a room.
-    Left {
-        room_id: i64,
-    },
+    Left { room_id: i64 },
     /// History page for a room (response to History request or sent on join/reconnect).
     History {
         room_id: i64,
         messages: Vec<ChatEvent>,
     },
     /// Server-side error scoped to a specific request.
-    Error {
-        reason: String,
-    },
+    Error { reason: String },
 }

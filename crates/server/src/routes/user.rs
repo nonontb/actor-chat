@@ -109,8 +109,8 @@ impl UserActor {
             .await
             .map_err(ActorError::from)?;
 
-        let is_valid = verify_password(user.password.as_str(), pwd.as_str())
-            .map_err(ActorError::from)?;
+        let is_valid =
+            verify_password(user.password.as_str(), pwd.as_str()).map_err(ActorError::from)?;
         if is_valid {
             self.db
                 .create_session(login.as_str())
