@@ -1,4 +1,4 @@
-use super::harness::{body_str, parse_json, spawn_app};
+use super::harness::{parse_json, spawn_app};
 use serde_json::json;
 
 // ── POST /user/register ───────────────────────────────────────────────────────
@@ -8,7 +8,10 @@ async fn register_returns_200_with_registered_event() {
     let app = spawn_app().await;
 
     let res = app
-        .post("/user/register", json!({ "user_name": "Alice", "login": "alice", "pwd": "s3cr3t" }))
+        .post(
+            "/user/register",
+            json!({ "user_name": "Alice", "login": "alice", "pwd": "s3cr3t" }),
+        )
         .await;
 
     assert_eq!(res.status(), 200);
@@ -21,11 +24,17 @@ async fn register_returns_200_with_registered_event() {
 #[tokio::test]
 async fn register_duplicate_login_returns_500() {
     let app = spawn_app().await;
-    app.post("/user/register", json!({ "user_name": "Alice", "login": "alice", "pwd": "pw" }))
-        .await;
+    app.post(
+        "/user/register",
+        json!({ "user_name": "Alice", "login": "alice", "pwd": "pw" }),
+    )
+    .await;
 
     let res = app
-        .post("/user/register", json!({ "user_name": "Alice2", "login": "alice", "pwd": "pw" }))
+        .post(
+            "/user/register",
+            json!({ "user_name": "Alice2", "login": "alice", "pwd": "pw" }),
+        )
         .await;
 
     assert_eq!(res.status(), 500);
@@ -52,8 +61,11 @@ async fn register_with_malformed_body_returns_400() {
 #[tokio::test]
 async fn login_returns_200_with_token() {
     let app = spawn_app().await;
-    app.post("/user/register", json!({ "user_name": "Alice", "login": "alice", "pwd": "s3cr3t" }))
-        .await;
+    app.post(
+        "/user/register",
+        json!({ "user_name": "Alice", "login": "alice", "pwd": "s3cr3t" }),
+    )
+    .await;
 
     let res = app
         .post("/user/login", json!({ "login": "alice", "pwd": "s3cr3t" }))
@@ -69,8 +81,11 @@ async fn login_returns_200_with_token() {
 #[tokio::test]
 async fn login_wrong_password_returns_401() {
     let app = spawn_app().await;
-    app.post("/user/register", json!({ "user_name": "Alice", "login": "alice", "pwd": "s3cr3t" }))
-        .await;
+    app.post(
+        "/user/register",
+        json!({ "user_name": "Alice", "login": "alice", "pwd": "s3cr3t" }),
+    )
+    .await;
 
     let res = app
         .post("/user/login", json!({ "login": "alice", "pwd": "wrong" }))
@@ -153,7 +168,10 @@ async fn auth_with_expired_token_returns_401() {
     let res = warp::test::request()
         .method("GET")
         .path("/rooms")
-        .header("Authorization", "Bearer 00000000-0000-0000-0000-000000000000")
+        .header(
+            "Authorization",
+            "Bearer 00000000-0000-0000-0000-000000000000",
+        )
         .reply(&f)
         .await;
 
