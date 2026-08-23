@@ -1,1 +1,8 @@
 /target
+
+# SQLite local databases
+db/*.db
+
+# Goose agent local data
+.goose/
+
