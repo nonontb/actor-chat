@@ -6,7 +6,25 @@ use clap::Parser;
 use reqwest::Client;
 
 #[derive(Parser, Debug)]
-#[command(name = "chatter", about = "CLI chat client")]
+#[command(
+    name = "chatter",
+    about = "CLI chat client",
+    after_help = "EXAMPLES:
+  # Register, join one room
+  chatter --login alice --password secret --room general --register
+
+  # Join multiple rooms at startup
+  chatter --login alice --password secret --room general --room random
+
+COMMANDS (once connected):
+  /help               show this command list
+  /rooms              list joined rooms
+  /join <room>        join a room
+  /leave <room>       leave a room
+  /msg <room> <text>  send to a specific room
+  <text>              send to the current room (only when in exactly one room)
+  /quit               disconnect and exit"
+)]
 struct Args {
     /// Server host
     #[arg(long, default_value = "127.0.0.1")]
@@ -24,9 +42,9 @@ struct Args {
     #[arg(long)]
     password: String,
 
-    /// Room name to join
-    #[arg(long)]
-    room: String,
+    /// Room(s) to join at startup — can be repeated: --room general --room random
+    #[arg(long, required = true)]
+    room: Vec<String>,
 
     /// Register a new account before logging in
     #[arg(long, default_value_t = false)]

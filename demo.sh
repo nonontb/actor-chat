@@ -1,13 +1,22 @@
 #!/usr/bin/env bash
 # =============================================================================
-# demo.sh — actor-chat tmux demo
+# demo.sh — actor-chat tmux demo (multi-room)
 #
-# Layout (horizontal split):
-#   ┌─────────────────────┬────────────────────────┐
-#   │      SERVER         │        ALICE           │
-#   │                     ├────────────────────────┤
-#   │                     │        BOB             │
-#   └─────────────────────┴────────────────────────┘
+# Layout:
+#   ┌──────────────────┬─────────────────────┐
+#   │     SERVER       │        ALICE        │
+#   │                  ├─────────────────────┤
+#   │                  │        BOB          │
+#   └──────────────────┴─────────────────────┘
+#
+# Story:
+#   1. Alice registers and joins "general" + "random" at startup (multi-room)
+#   2. Bob  registers and joins "general" only
+#   3. Alice sends to #general (auto-route), Bob receives it
+#   4. Alice sends to #random  (/msg random ...) — Bob does NOT receive it
+#   5. Bob uses /join random live — then receives Alice's next message there
+#   6. Bob uses /rooms to list his joined rooms
+#   7. Both leave cleanly with /quit
 #
 # Usage:  bash demo.sh
 # Prereq: cargo build --workspace && make setup
@@ -19,127 +28,136 @@ SESSION="actor-chat-demo"
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 SERVER_BIN="$ROOT/target/debug/server"
 CLIENT_BIN="$ROOT/target/debug/client"
-DB_URL="sqlite:$ROOT/db/blablah.db"
+DB_URL="sqlite:$ROOT/db/chat.db"
 
-DELAY_SHORT=1.5   # pause between lines in the same scene
-DELAY_MEDIUM=2.5  # pause between scenes
-DELAY_LONG=4      # wait for client WS connection to be ready
+DELAY_SHORT=1.5
+DELAY_MEDIUM=2.5
+DELAY_LONG=4      # wait for WS join ack + history replay
 
-# ── Helpers ──────────────────────────────────────────────────────────────────
+# ── Helpers ───────────────────────────────────────────────────────────────────
 
-die() { echo "✗ $*" >&2; exit 1; }
+die()     { echo "✗ $*" >&2; exit 1; }
+require() { command -v "$1" &>/dev/null || die "'$1' not found — $2"; }
 
-require() {
-    command -v "$1" &>/dev/null || die "'$1' not found — $2"
-}
+# send <pane_index> <text>
+send() { tmux send-keys -t "${SESSION}:0.$1" "$2" Enter; }
+pause() { sleep "${1:-$DELAY_SHORT}"; }
 
-send() {
-    # send <pane> <text>   — types text into a pane then presses Enter
-    tmux send-keys -t "${SESSION}:0.$1" "$2" Enter
-}
+# ── Preflight ─────────────────────────────────────────────────────────────────
 
-pause() {
-    sleep "${1:-$DELAY_SHORT}"
-}
-
-# ── Preflight checks ──────────────────────────────────────────────────────────
-
-require tmux    "install tmux"
-require cargo   "install Rust toolchain"
+require tmux  "install tmux"
+require cargo "install Rust toolchain"
 
 [[ -f "$SERVER_BIN" ]] || die "server binary not found — run: cargo build --workspace"
 [[ -f "$CLIENT_BIN" ]] || die "client binary not found — run: cargo build --workspace"
 
-# ── Reset DB (always, every run) ──────────────────────────────────────────────
+# ── Reset DB ──────────────────────────────────────────────────────────────────
 
 echo "→ Resetting database…"
 mkdir -p "$ROOT/db"
-rm -f "$ROOT/db/blablah.db"
+rm -f "$ROOT/db/chat.db"
 DATABASE_URL="$DB_URL" sqlx database create --database-url "$DB_URL" 2>/dev/null || true
-DATABASE_URL="$DB_URL" sqlx migrate run --database-url "$DB_URL"
+DATABASE_URL="$DB_URL" sqlx migrate run    --database-url "$DB_URL"
 echo "✓ Database ready"
 
-# Kill any existing demo session
 tmux kill-session -t "$SESSION" 2>/dev/null || true
 
-# ── Create session + layout ───────────────────────────────────────────────────
-#
-#  Pane 0 (left)       → SERVER
-#  Pane 1 (right-top)  → ALICE
-#  Pane 2 (right-bot)  → BOB
+# ── Layout ────────────────────────────────────────────────────────────────────
+#  Pane 0  (left)       → SERVER
+#  Pane 1  (right-top)  → ALICE
+#  Pane 2  (right-bot)  → BOB
 
-tmux new-session  -d -s "$SESSION" -x 220 -y 50
-
-# Split vertically: left = server, right = client area
+tmux new-session  -d -s "$SESSION" -x 220 -y 55
 tmux split-window -h -t "${SESSION}:0.0"
-
-# Split the right side horizontally: top = alice, bottom = bob
 tmux split-window -v -t "${SESSION}:0.1"
 
-# Give panes readable names in the status bar
-tmux select-pane  -t "${SESSION}:0.0" -T "SERVER"
-tmux select-pane  -t "${SESSION}:0.1" -T "ALICE"
-tmux select-pane  -t "${SESSION}:0.2" -T "BOB"
+tmux select-pane -t "${SESSION}:0.0" -T "SERVER"
+tmux select-pane -t "${SESSION}:0.1" -T "ALICE"
+tmux select-pane -t "${SESSION}:0.2" -T "BOB"
 
-tmux set-option   -t "$SESSION" pane-border-status top
-tmux set-option   -t "$SESSION" pane-active-border-style fg=green
+tmux set-option  -t "$SESSION" pane-border-status top
+tmux set-option  -t "$SESSION" pane-active-border-style fg=green
 
-# ── Pane 0: SERVER — start immediately ───────────────────────────────────────
+# ── Pane 0: SERVER ────────────────────────────────────────────────────────────
 
-tmux select-pane -t "${SESSION}:0.0"
 send 0 "clear && echo '=== SERVER ===' && DATABASE_URL='$DB_URL' '$SERVER_BIN'"
 
-# ── Orchestration — background subshells run while the user watches ───────────
+# ── Orchestration ─────────────────────────────────────────────────────────────
 
-# Pane 1: ALICE — starts 2s after attach
+# ALICE — joins general + random at startup (multi-room)
 (
   sleep 2
 
-  send 1 "clear && echo '=== ALICE ==='"
+  send 1 "clear && echo '=== ALICE (multi-room demo) ==='"
   pause $DELAY_SHORT
 
-  send 1 "'$CLIENT_BIN' --login alice --password al1ce_pw --room general --register"
-  pause $DELAY_LONG           # wait for WS join ack + history
+  # --room can be repeated — Alice joins two rooms at startup
+  send 1 "'$CLIENT_BIN' --login alice --password al1ce_pw --room general --room random --register"
+  pause $DELAY_LONG
 
-  send 1 "Hey everyone! 👋 Come join my new room: alice-friends"
+  # In two rooms → plain text is ambiguous → must use /msg
+  send 1 "/msg general Hey everyone in #general! 👋"
   pause $DELAY_SHORT
 
-  send 1 "I'll be waiting there for you 🚀"
+  send 1 "/msg random  Secret stuff in #random 🤫"
+  pause $DELAY_SHORT
+
+  # Show Alice's current room list
+  send 1 "/rooms"
+  pause $DELAY_SHORT
+
+  # Wait for Bob to join #random live, then send another message there
+  sleep 6
+
+  send 1 "/msg random  Bob joined! Welcome to #random 🎉"
+  pause $DELAY_SHORT
+
+  send 1 "/msg general  See you all 👋"
   pause $DELAY_SHORT
 
   send 1 "/quit"
-  pause $DELAY_MEDIUM
-
-  # Alice reconnects to her own room (creates it)
-  send 1 "'$CLIENT_BIN' --login alice --password al1ce_pw --room alice-friends"
-  pause $DELAY_LONG
-
-  send 1 "Hello alice-friends! 🎉"
 ) &
 
-# Pane 2: BOB — starts 2s after Alice (4s after attach)
+# BOB — starts in #general only, then joins #random live
 (
   sleep 4
 
-  send 2 "clear && echo '=== BOB ==='"
+  send 2 "clear && echo '=== BOB (joins second room live) ==='"
   pause $DELAY_SHORT
 
   send 2 "'$CLIENT_BIN' --login bob --password b0b_pw --room general --register"
-  pause $DELAY_LONG           # Bob will see Alice's messages as history
-
-  send 2 "ok! joining you there Alice 👍"
-  pause $DELAY_SHORT
-
-  send 2 "/quit"
-  pause $DELAY_MEDIUM
-
-  # Bob joins alice-friends
-  send 2 "'$CLIENT_BIN' --login bob --password b0b_pw --room alice-friends"
   pause $DELAY_LONG
 
-  send 2 "Hello Alice! Great room 🙌"
+  # Bob only sees Alice's #general message (not #random)
+  send 2 "Hey Alice! 👋 — only in #general for now"
+  pause $DELAY_MEDIUM
+
+  # Bob joins #random live without reconnecting
+  send 2 "/join random"
+  pause $DELAY_MEDIUM
+
+  # Now Bob can receive #random broadcasts from Alice
+  # Check rooms
+  send 2 "/rooms"
+  pause $DELAY_SHORT
+
+  send 2 "/msg random  Made it to #random! 🚀"
+  pause $DELAY_SHORT
+
+  # Leave #general, stay in #random
+  send 2 "/leave general"
+  pause $DELAY_SHORT
+
+  send 2 "/rooms"
+  pause $DELAY_SHORT
+
+  # Now plain text auto-routes to #random (only one room left)
+  send 2 "Only in #random now — plain text auto-routes here"
+  pause $DELAY_MEDIUM
+
+  send 2 "/quit"
 ) &
 
-# ── Attach — user sees the server pane starting up right away ─────────────────
+# ── Attach ────────────────────────────────────────────────────────────────────
 
 tmux attach-session -t "$SESSION"
