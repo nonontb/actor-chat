@@ -8,7 +8,7 @@ CARGO_BUILD := $(if $(shell command -v cross 2>/dev/null),cross,cargo)
 # Use `docker` if available, fall back to `podman`.
 DOCKER := $(if $(shell command -v docker 2>/dev/null),docker,podman)
 
-.PHONY: setup check build run docker-build docker-up
+.PHONY: setup check build run test coverage docker-build docker-up
 
 # Bootstrap the database for sqlx compile-time query verification
 setup:
@@ -22,6 +22,14 @@ check:
 
 build:
 	cargo build
+
+test:
+	cargo test --workspace
+
+# Requires cargo-llvm-cov: cargo install cargo-llvm-cov
+coverage:
+	cargo llvm-cov --workspace --html
+	@echo "✓ Report at target/llvm-cov/html/index.html"
 
 run:
 	$(if $(shell command -v sqlx 2>/dev/null),,$(error sqlx-cli not found — run `make setup` first?))
