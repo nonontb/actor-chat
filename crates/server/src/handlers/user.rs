@@ -1,5 +1,6 @@
 use crate::error::ActorError;
 use crate::password::{hash_password, verify_password};
+use db::member::RoomMemberRepository;
 use db::session::SessionRepository;
 use db::user::UserRepository;
 use model::user::{UserEvent, ValidSession};
@@ -65,9 +66,16 @@ pub async fn validate_token(
 }
 
 pub async fn logout(
-    db: &(impl SessionRepository + Sync),
+    db: &(impl SessionRepository + RoomMemberRepository + Sync),
     session_id: i64,
+    login: &str,
 ) -> Result<(), ActorError> {
+    // Stamp last_seen_at for all rooms before invalidating the session,
+    // so reconnect() won't replay messages the user already saw.
+    db.update_last_seen_all(login)
+        .await
+        .map_err(ActorError::from)?;
+
     db.delete_session(session_id)
         .await
         .map(|_| ())
@@ -218,7 +226,7 @@ mod tests {
         let db = db().await;
         let (session_id, token) = registered_session(&db).await;
 
-        logout(&db, session_id).await.unwrap();
+        logout(&db, session_id, "alice").await.unwrap();
 
         let err = validate_token(&db, token).await.unwrap_err();
         assert!(matches!(err, ActorError::NotAuthorized(_)));
@@ -227,7 +235,39 @@ mod tests {
     #[tokio::test]
     async fn logout_unknown_session_returns_not_found() {
         let db = db().await;
-        let err = logout(&db, 9999).await.unwrap_err();
+        // login still needs a valid user for update_last_seen_all (no-op if no rooms)
+        register(&db, "Alice".into(), "alice".into(), "pw".into()).await.unwrap();
+        let err = logout(&db, 9999, "alice").await.unwrap_err();
         assert!(matches!(err, ActorError::NotFound(_)));
+    }
+
+    #[tokio::test]
+    async fn logout_stamps_last_seen_so_reconnect_skips_already_read_messages() {
+        use db::member::RoomMemberRepository;
+        use db::room::RoomRepository;
+        use db::message::MessageRepository;
+
+        let db = db().await;
+        let (session_id, _) = registered_session(&db).await;
+
+        // Alice joins a room and the room receives a message while she is online.
+        let room = db.create_room("general").await.unwrap();
+        db.add_member(room.id, "alice").await.unwrap();
+        db.create_message(room.id, "alice", "seen while online").await.unwrap();
+
+        // Alice logs out — last_seen_at must be stamped NOW.
+        logout(&db, session_id, "alice").await.unwrap();
+
+        // A new message arrives while Alice is offline (bob must exist due to FK).
+        register(&db, "Bob".into(), "bob".into(), "pw".into()).await.unwrap();
+        db.create_message(room.id, "bob", "missed while offline").await.unwrap();
+
+        // On reconnect, find_since(last_seen_at) should return only the
+        // message posted after logout, not the one seen while online.
+        let last_seen = db.get_last_seen(room.id, "alice").await.unwrap();
+        let missed = db.find_since(room.id, &last_seen, 100).await.unwrap();
+
+        assert_eq!(missed.len(), 1);
+        assert_eq!(missed[0].content, "missed while offline");
     }
 }

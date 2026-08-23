@@ -25,6 +25,7 @@ pub enum UserMessage {
     Logout {
         reply_to: oneshot::Sender<Result<(), ActorError>>,
         session_id: i64,
+        login: String,
     },
 }
 
@@ -70,9 +71,10 @@ impl UserActor {
             UserMessage::Logout {
                 reply_to,
                 session_id,
+                login,
             } => {
                 let _ = reply_to
-                    .send(user_handler::logout(&self.db, session_id).await);
+                    .send(user_handler::logout(&self.db, session_id, &login).await);
             }
         }
     }
@@ -153,6 +155,7 @@ pub fn user_route(
                     .send(UserMessage::Logout {
                         reply_to: tx,
                         session_id: session.session_id,
+                        login: session.login.clone(),
                     })
                     .await
                     .map_err(|_| warp::reject::custom(ActorError::ActorDropped))?;
