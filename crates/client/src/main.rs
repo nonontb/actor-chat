@@ -1,4 +1,8 @@
+mod command;
+mod display;
+mod handler;
 mod http;
+mod room_map;
 mod ws;
 
 use anyhow::{Context, Result};
