@@ -1,10 +1,7 @@
+use crate::handlers::user as user_handler;
 use crate::routes::auth::with_auth;
-use crate::{error::ActorError, password::hash_password, password::verify_password};
-use db::{
-    session::{Session, SessionRepository},
-    sqlite::Sqlite,
-    user::{User, UserRepository},
-};
+use crate::error::ActorError;
+use db::sqlite::Sqlite;
 use model::user::{LoginRequest, RegisterRequest, UserEvent, ValidSession};
 use std::env;
 use tokio::sync::{mpsc, oneshot};
@@ -67,96 +64,31 @@ impl UserActor {
                 login,
                 pwd,
             } => {
-                let result = self.register(user_name, login, pwd).await;
-                let _ = reply_to.send(result.map(|user| UserEvent::Registered {
-                    display_name: user.display_name,
-                    user_name: user.login,
-                }));
+                let _ = reply_to
+                    .send(user_handler::register(&self.db, user_name, login, pwd).await);
             }
             UserMessage::Login {
                 reply_to,
                 login,
                 pwd,
             } => {
-                let result = self.login(login, pwd).await;
-                let _ = reply_to.send(result.map(|session| UserEvent::Logged {
-                    login: session.login,
-                    token: session.token,
-                }));
+                let _ = reply_to
+                    .send(user_handler::login(&self.db, login, pwd).await);
             }
             UserMessage::ValidateToken { reply_to, token } => {
-                let result = self.validate_token(token).await;
-                let _ = reply_to.send(result.map(|session| ValidSession {
-                    session_id: session.id,
-                    login: session.login,
-                    token: session.token,
-                }));
+                let _ = reply_to
+                    .send(user_handler::validate_token(&self.db, token).await);
             }
             UserMessage::Logout {
                 reply_to,
                 session_id,
             } => {
-                let result = self.logout(session_id).await;
-                let _ = reply_to.send(result);
+                let _ = reply_to
+                    .send(user_handler::logout(&self.db, session_id).await);
             }
         }
     }
 
-    async fn login(&mut self, login: String, pwd: String) -> Result<Session, ActorError> {
-        let user = self
-            .db
-            .find_by_login(login.as_str())
-            .await
-            .map_err(ActorError::from)?;
-
-        let is_valid =
-            verify_password(user.password.as_str(), pwd.as_str()).map_err(ActorError::from)?;
-        if is_valid {
-            self.db
-                .create_session(login.as_str())
-                .await
-                .map_err(ActorError::from)
-        } else {
-            Err(ActorError::InvalidCredentials)
-        }
-    }
-
-    async fn logout(&mut self, session_id: i64) -> Result<(), ActorError> {
-        self.db
-            .delete_session(session_id)
-            .await
-            .map(|_| ())
-            .map_err(ActorError::from)
-    }
-
-    async fn validate_token(&mut self, token: String) -> Result<Session, ActorError> {
-        self.db
-            .has_active_session(token.as_str())
-            .await
-            .map_err(ActorError::from)?
-            .ok_or(ActorError::NotAuthorized(token))
-    }
-
-    async fn register(
-        &mut self,
-        display_name: String,
-        login: String,
-        pwd: String,
-    ) -> Result<User, ActorError> {
-        let hashed_pwd = hash_password(pwd.as_str()).map_err(ActorError::from)?;
-        let display_name = if display_name.is_empty() {
-            login.clone()
-        } else {
-            display_name
-        };
-        let new_user = self
-            .db
-            .create_user(display_name.as_str(), login.as_str(), hashed_pwd.as_str())
-            .await
-            .map_err(ActorError::from)?;
-
-        Ok(new_user)
-    }
 }
 
 /// Send a message to the UserActor over a one-shot channel and await its

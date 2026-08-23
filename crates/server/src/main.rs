@@ -1,5 +1,6 @@
 mod config;
 mod error;
+mod handlers;
 mod password;
 mod routes;
 

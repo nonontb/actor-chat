@@ -20,7 +20,7 @@ pub struct ValidSession {
     pub login: String,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Debug, Deserialize, Serialize)]
 pub enum UserEvent {
     Logged {
         login: String,

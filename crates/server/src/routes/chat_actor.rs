@@ -1,8 +1,8 @@
 use crate::error::ActorError;
+use crate::handlers::chat as chat_handler;
 
 use db::member::RoomMemberRepository;
-use db::message::MessageRepository;
-use db::room::{Room, RoomRepository};
+use db::room::Room;
 use db::sqlite::Sqlite;
 use model::chat::ChatEvent;
 use std::{collections::HashMap, env};
@@ -144,96 +144,50 @@ impl ChatActor {
                 let _ = reply_to.send(self.get_history(room_id, before_id, limit).await);
             }
             ChatMessage::ListRooms { reply_to } => {
-                let _ = reply_to.send(self.db.find_all().await.map_err(ActorError::from));
+                let _ = reply_to.send(chat_handler::list_rooms(&self.db).await);
             }
             ChatMessage::ListMyRooms { login, reply_to } => {
-                let _ = reply_to.send(
-                    self.db
-                        .find_rooms_for_user(&login)
-                        .await
-                        .map_err(ActorError::from),
-                );
+                let _ = reply_to.send(chat_handler::list_my_rooms(&self.db, &login).await);
             }
         }
     }
 
     // -----------------------------------------------------------------------
-    // Join
+    // Join — delegate logic, manage broadcast map here
     // -----------------------------------------------------------------------
 
     async fn join(&mut self, room_name: String, login: String) -> Result<JoinResult, ActorError> {
-        // Find or create the room — the UNIQUE constraint makes this race-safe.
-        let room = match self.db.find_by_name(&room_name).await {
-            Ok(r) => r,
-            Err(_) => self
-                .db
-                .create_room(&room_name)
-                .await
-                .map_err(ActorError::from)?,
-        };
+        let out = chat_handler::join(&self.db, room_name, &login).await?;
 
-        // Add membership (INSERT OR IGNORE — idempotent).
-        let member = self
-            .db
-            .add_member(room.id, &login)
-            .await
-            .map_err(ActorError::from)?;
-
-        // Get-or-create the broadcast channel and increment the counter.
         let (tx, _) = self
             .rooms
-            .entry(room.id)
+            .entry(out.room_id)
             .or_insert_with(|| (broadcast::channel(64).0, 0));
         let receiver = tx.subscribe();
-        // Increment after subscribing so the counter reflects live receivers.
         self.rooms
-            .entry(room.id)
+            .entry(out.room_id)
             .and_modify(|(_, count)| *count += 1);
 
-        // Fetch messages since last_seen_at, capped at 200.
-        let missed = self.messages_since(room.id, &member.last_seen_at).await?;
-
         Ok(JoinResult {
-            room_id: room.id,
-            room_name: room.name,
+            room_id: out.room_id,
+            room_name: out.room_name,
             receiver,
-            missed,
+            missed: out.missed,
         })
     }
 
     // -----------------------------------------------------------------------
-    // Leave
+    // Leave — delegate logic, clean up broadcast map here
     // -----------------------------------------------------------------------
 
     async fn leave(&mut self, room_id: i64, login: String) -> Result<(), ActorError> {
-        // Stamp last_seen before removing the membership row.
-        self.db
-            .update_last_seen(room_id, &login)
-            .await
-            .map_err(ActorError::from)?;
-
-        self.db
-            .remove_member(room_id, &login)
-            .await
-            .map_err(ActorError::from)?;
-
-        // Decrement counter.
         if let Some((_, count)) = self.rooms.get_mut(&room_id) {
             *count = count.saturating_sub(1);
         }
 
-        let remaining = self
-            .db
-            .count_members(room_id)
-            .await
-            .map_err(ActorError::from)?;
+        let room_deleted = chat_handler::leave(&self.db, room_id, &login).await?;
 
-        if remaining == 0 {
-            // Delete room — CASCADE removes room_members + messages.
-            self.db
-                .delete_room(room_id)
-                .await
-                .map_err(ActorError::from)?;
+        if room_deleted {
             self.rooms.remove(&room_id);
             tracing::info!("room {room_id} deleted — last member left");
         }
@@ -242,49 +196,38 @@ impl ChatActor {
     }
 
     // -----------------------------------------------------------------------
-    // Reconnect
+    // Reconnect — delegate logic, manage broadcast map here
     // -----------------------------------------------------------------------
 
     async fn reconnect(&mut self, login: String) -> Result<Vec<ReconnectEntry>, ActorError> {
-        let rooms = self
-            .db
-            .find_rooms_for_user(&login)
-            .await
-            .map_err(ActorError::from)?;
+        let outputs = chat_handler::reconnect(&self.db, &login).await?;
 
-        let mut entries = Vec::with_capacity(rooms.len());
+        let entries = outputs
+            .into_iter()
+            .map(|out| {
+                let (tx, _) = self
+                    .rooms
+                    .entry(out.room_id)
+                    .or_insert_with(|| (broadcast::channel(64).0, 0));
+                let receiver = tx.subscribe();
+                self.rooms
+                    .entry(out.room_id)
+                    .and_modify(|(_, count)| *count += 1);
 
-        for room in rooms {
-            let last_seen = self
-                .db
-                .get_last_seen(room.id, &login)
-                .await
-                .map_err(ActorError::from)?;
-
-            let (tx, _) = self
-                .rooms
-                .entry(room.id)
-                .or_insert_with(|| (broadcast::channel(64).0, 0));
-            let receiver = tx.subscribe();
-            self.rooms
-                .entry(room.id)
-                .and_modify(|(_, count)| *count += 1);
-
-            let missed = self.messages_since(room.id, &last_seen).await?;
-
-            entries.push(ReconnectEntry {
-                room_id: room.id,
-                room_name: room.name,
-                receiver,
-                missed,
-            });
-        }
+                ReconnectEntry {
+                    room_id: out.room_id,
+                    room_name: out.room_name,
+                    receiver,
+                    missed: out.missed,
+                }
+            })
+            .collect();
 
         Ok(entries)
     }
 
     // -----------------------------------------------------------------------
-    // Send
+    // Send — delegate logic, broadcast event here
     // -----------------------------------------------------------------------
 
     async fn send_message(
@@ -293,22 +236,9 @@ impl ChatActor {
         room_id: i64,
         content: String,
     ) -> Result<(), ActorError> {
-        let msg = self
-            .db
-            .create_message(room_id, &login, &content)
-            .await
-            .map_err(ActorError::from)?;
-
-        let event = ChatEvent::Message {
-            id: msg.id,
-            from: msg.login,
-            room_id: msg.room_id,
-            content: msg.content,
-            at: msg.created_at,
-        };
+        let event = chat_handler::send_message(&self.db, &login, room_id, content).await?;
 
         if let Some((tx, _)) = self.rooms.get(&room_id) {
-            // Lagged receivers are silently dropped by tokio — acceptable here.
             let _ = tx.send(event);
         }
 
@@ -316,7 +246,7 @@ impl ChatActor {
     }
 
     // -----------------------------------------------------------------------
-    // History
+    // History — pure delegation
     // -----------------------------------------------------------------------
 
     async fn get_history(
@@ -325,60 +255,7 @@ impl ChatActor {
         before_id: Option<i64>,
         limit: u32,
     ) -> Result<ChatEvent, ActorError> {
-        let rows = match before_id {
-            Some(bid) => self
-                .db
-                .find_before(room_id, bid, limit)
-                .await
-                .map_err(ActorError::from)?,
-            None => self
-                .db
-                .find_by_room(room_id, limit)
-                .await
-                .map_err(ActorError::from)?,
-        };
-
-        Ok(ChatEvent::History {
-            room_id,
-            messages: rows
-                .into_iter()
-                .map(|m| ChatEvent::Message {
-                    id: m.id,
-                    from: m.login,
-                    room_id: m.room_id,
-                    content: m.content,
-                    at: m.created_at,
-                })
-                .collect(),
-        })
-    }
-
-    // -----------------------------------------------------------------------
-    // Helpers
-    // -----------------------------------------------------------------------
-
-    /// Fetch messages for `room_id` posted after `since` (exclusive), capped at 200.
-    async fn messages_since(
-        &self,
-        room_id: i64,
-        since: &str,
-    ) -> Result<Vec<ChatEvent>, ActorError> {
-        let rows = self
-            .db
-            .find_since(room_id, since, 200)
-            .await
-            .map_err(ActorError::from)?;
-
-        Ok(rows
-            .into_iter()
-            .map(|m| ChatEvent::Message {
-                id: m.id,
-                from: m.login,
-                room_id: m.room_id,
-                content: m.content,
-                at: m.created_at,
-            })
-            .collect())
+        chat_handler::get_history(&self.db, room_id, before_id, limit).await
     }
 }
 

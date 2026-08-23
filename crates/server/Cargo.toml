@@ -8,7 +8,7 @@ model = { path = "../model" }
 db = { path = "../db" }
 dotenv = { workspace = true }
 tokio =   { workspace = true }
-warp = { workspace = true  }
+warp = { workspace = true, features = ["test"] }
 anyhow = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
