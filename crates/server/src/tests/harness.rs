@@ -103,7 +103,7 @@ impl TestApp {
             .await;
         assert_eq!(res.status(), 200, "login failed: {}", body_str(&res));
 
-        parse_json(&res)["Logged"]["token"].as_str().unwrap().to_owned()
+        parse_json(&res)["token"].as_str().unwrap().to_owned()
     }
 
     /// Create a room and return its id.

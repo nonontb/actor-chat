@@ -13,9 +13,9 @@ async fn register_returns_200_with_registered_event() {
 
     assert_eq!(res.status(), 200);
     let body = parse_json(&res);
-    // UserEvent serialises as {"Registered": {"display_name": ..., "user_name": ...}}
-    assert_eq!(body["Registered"]["display_name"], "Alice");
-    assert_eq!(body["Registered"]["user_name"], "alice");
+    assert_eq!(body["type"], "Registered");
+    assert_eq!(body["display_name"], "Alice");
+    assert_eq!(body["user_name"], "alice");
 }
 
 #[tokio::test]
@@ -61,9 +61,9 @@ async fn login_returns_200_with_token() {
 
     assert_eq!(res.status(), 200);
     let body = parse_json(&res);
-    // UserEvent serialises as {"Logged": {"login": ..., "token": ...}}
-    assert!(!body["Logged"]["token"].as_str().unwrap().is_empty());
-    assert_eq!(body["Logged"]["login"], "alice");
+    assert_eq!(body["type"], "Logged");
+    assert_eq!(body["login"], "alice");
+    assert!(!body["token"].as_str().unwrap().is_empty());
 }
 
 #[tokio::test]

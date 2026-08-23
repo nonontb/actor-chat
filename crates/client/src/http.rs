@@ -4,12 +4,6 @@ use serde::Deserialize;
 
 #[derive(Deserialize)]
 struct LoggedResponse {
-    #[serde(rename = "Logged")]
-    logged: LoggedPayload,
-}
-
-#[derive(Deserialize)]
-struct LoggedPayload {
     login: String,
     token: String,
 }
@@ -64,8 +58,8 @@ pub async fn login(
 
     let payload: LoggedResponse = res.json().await.context("parse login response")?;
     Ok(Session {
-        login: payload.logged.login,
-        token: payload.logged.token,
+        login: payload.login,
+        token: payload.token,
     })
 }
 
