@@ -191,4 +191,13 @@ impl UserHandle {
 
         Ok(Self { sender })
     }
+
+    /// Bypass DATABASE_URL — for tests only.
+    #[cfg(test)]
+    pub async fn new_with_db(db: Sqlite) -> Self {
+        let (sender, receiver) = mpsc::channel(8);
+        let actor = UserActor { listener: receiver, db };
+        tokio::spawn(run_user_actor(actor));
+        Self { sender }
+    }
 }

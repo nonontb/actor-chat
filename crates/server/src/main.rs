@@ -3,6 +3,8 @@ mod error;
 mod handlers;
 mod password;
 mod routes;
+#[cfg(test)]
+mod tests;
 
 use crate::error::handle_rejection;
 use crate::routes::chat_actor::ChatHandle;

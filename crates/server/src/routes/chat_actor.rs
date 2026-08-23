@@ -281,4 +281,13 @@ impl ChatHandle {
         tokio::spawn(run_chat_actor(actor));
         Ok(Self { sender })
     }
+
+    /// Bypass DATABASE_URL — for tests only.
+    #[cfg(test)]
+    pub async fn new_with_db(db: Sqlite) -> Self {
+        let (sender, receiver) = mpsc::channel(32);
+        let actor = ChatActor { listener: receiver, db, rooms: std::collections::HashMap::new() };
+        tokio::spawn(run_chat_actor(actor));
+        Self { sender }
+    }
 }
