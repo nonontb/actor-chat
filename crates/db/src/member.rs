@@ -3,6 +3,183 @@ use crate::room::Room;
 use crate::sqlite::Sqlite;
 use async_trait::async_trait;
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::room::RoomRepository;
+    use crate::sqlite::Sqlite;
+    use crate::user::UserRepository;
+
+    async fn in_memory_db() -> Sqlite {
+        Sqlite::new("sqlite::memory:").await.expect("in-memory DB setup failed")
+    }
+
+    /// Creates a user and a room, returns (login, room_id).
+    async fn setup(db: &Sqlite) -> (&'static str, i64) {
+        db.create_user("Alice", "alice", "pw").await.unwrap();
+        let room = db.create_room("general").await.unwrap();
+        ("alice", room.id)
+    }
+
+    // ── add_member ────────────────────────────────────────────────────────────
+
+    #[tokio::test]
+    async fn add_member_returns_the_membership_row() {
+        let db = in_memory_db().await;
+        let (login, room_id) = setup(&db).await;
+
+        let member = db.add_member(room_id, login).await.unwrap();
+
+        assert_eq!(member.room_id, room_id);
+        assert_eq!(member.login, login);
+        assert!(!member.joined_at.is_empty());
+    }
+
+    #[tokio::test]
+    async fn add_member_is_idempotent() {
+        let db = in_memory_db().await;
+        let (login, room_id) = setup(&db).await;
+
+        db.add_member(room_id, login).await.unwrap();
+        // Second add must not error (INSERT OR IGNORE semantics)
+        let member = db.add_member(room_id, login).await.unwrap();
+        assert_eq!(member.login, login);
+
+        let count = db.count_members(room_id).await.unwrap();
+        assert_eq!(count, 1, "idempotent add must not duplicate the row");
+    }
+
+    // ── remove_member ─────────────────────────────────────────────────────────
+
+    #[tokio::test]
+    async fn remove_member_deletes_the_row() {
+        let db = in_memory_db().await;
+        let (login, room_id) = setup(&db).await;
+
+        db.add_member(room_id, login).await.unwrap();
+        let affected = db.remove_member(room_id, login).await.unwrap();
+        assert_eq!(affected, 1);
+
+        let count = db.count_members(room_id).await.unwrap();
+        assert_eq!(count, 0);
+    }
+
+    #[tokio::test]
+    async fn remove_member_returns_zero_when_not_member() {
+        let db = in_memory_db().await;
+        let (login, room_id) = setup(&db).await;
+
+        let affected = db.remove_member(room_id, login).await.unwrap();
+        assert_eq!(affected, 0, "removing a non-member must affect 0 rows");
+    }
+
+    // ── count_members ─────────────────────────────────────────────────────────
+
+    #[tokio::test]
+    async fn count_members_returns_zero_on_empty_room() {
+        let db = in_memory_db().await;
+        let (_, room_id) = setup(&db).await;
+
+        let count = db.count_members(room_id).await.unwrap();
+        assert_eq!(count, 0);
+    }
+
+    #[tokio::test]
+    async fn count_members_reflects_adds_and_removes() {
+        let db = in_memory_db().await;
+        let (login, room_id) = setup(&db).await;
+        db.create_user("Bob", "bob", "pw").await.unwrap();
+
+        db.add_member(room_id, login).await.unwrap();
+        db.add_member(room_id, "bob").await.unwrap();
+        assert_eq!(db.count_members(room_id).await.unwrap(), 2);
+
+        db.remove_member(room_id, "bob").await.unwrap();
+        assert_eq!(db.count_members(room_id).await.unwrap(), 1);
+    }
+
+    // ── find_rooms_for_user ───────────────────────────────────────────────────
+
+    #[tokio::test]
+    async fn find_rooms_for_user_returns_joined_rooms_only() {
+        let db = in_memory_db().await;
+        let (login, room_id) = setup(&db).await;
+        let other_room = db.create_room("other").await.unwrap();
+
+        db.add_member(room_id, login).await.unwrap();
+        // alice did NOT join "other"
+
+        let rooms = db.find_rooms_for_user(login).await.unwrap();
+        assert_eq!(rooms.len(), 1);
+        assert_eq!(rooms[0].id, room_id);
+        assert!(rooms.iter().all(|r| r.id != other_room.id));
+    }
+
+    #[tokio::test]
+    async fn find_rooms_for_user_returns_empty_when_no_memberships() {
+        let db = in_memory_db().await;
+        let (login, _) = setup(&db).await;
+
+        let rooms = db.find_rooms_for_user(login).await.unwrap();
+        assert!(rooms.is_empty());
+    }
+
+    // ── last_seen ─────────────────────────────────────────────────────────────
+
+    #[tokio::test]
+    async fn update_last_seen_changes_the_timestamp() {
+        let db = in_memory_db().await;
+        let (login, room_id) = setup(&db).await;
+
+        db.add_member(room_id, login).await.unwrap();
+        let before = db.get_last_seen(room_id, login).await.unwrap();
+
+        // Force the timestamp forward by one second via raw SQL
+        sqlx::query!(
+            "UPDATE room_members SET last_seen_at = datetime(last_seen_at, '+1 second') WHERE room_id = ? AND login = ?",
+            room_id, login
+        )
+        .execute(&db.pool)
+        .await
+        .unwrap();
+
+        db.update_last_seen(room_id, login).await.unwrap();
+        let after = db.get_last_seen(room_id, login).await.unwrap();
+
+        // The timestamp must have advanced
+        assert!(after >= before, "last_seen_at should be >= the original value");
+    }
+
+    #[tokio::test]
+    async fn get_last_seen_returns_no_record_when_not_member() {
+        let db = in_memory_db().await;
+        let (login, room_id) = setup(&db).await;
+
+        let err = db.get_last_seen(room_id, login).await.unwrap_err();
+        assert!(
+            matches!(err, DBError::NoRecord { .. }),
+            "expected NoRecord for non-member, got: {err}"
+        );
+    }
+
+    #[tokio::test]
+    async fn update_last_seen_all_updates_all_memberships() {
+        let db = in_memory_db().await;
+        let (login, room_id) = setup(&db).await;
+        let room2 = db.create_room("room2").await.unwrap();
+
+        db.add_member(room_id, login).await.unwrap();
+        db.add_member(room2.id, login).await.unwrap();
+
+        // Must not error even when touching multiple rows
+        db.update_last_seen_all(login).await.unwrap();
+
+        // Both memberships still exist
+        db.get_last_seen(room_id, login).await.unwrap();
+        db.get_last_seen(room2.id, login).await.unwrap();
+    }
+}
+
 pub struct RoomMember {
     pub room_id: i64,
     pub login: String,

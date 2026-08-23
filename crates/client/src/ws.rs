@@ -31,10 +31,7 @@ fn print_server_error(reason: &str) {
 fn process_server_event(event: ChatEvent) -> bool {
     match event {
         ChatEvent::Message {
-            from,
-            content,
-            at,
-            ..
+            from, content, at, ..
         } => {
             print_message(&from, &content, &at);
             false
@@ -67,11 +64,7 @@ fn process_server_event(event: ChatEvent) -> bool {
 
 /// Parses a user input line and pushes the matching `ClientEvent` frame into
 /// `outbox_tx`. Returns `true` if the write loop should terminate.
-async fn process_user_input(
-    line: &str,
-    room_id: i64,
-    outbox_tx: &mpsc::Sender<Message>,
-) -> bool {
+async fn process_user_input(line: &str, room_id: i64, outbox_tx: &mpsc::Sender<Message>) -> bool {
     if line == "/quit" {
         return true;
     }
@@ -171,16 +164,14 @@ pub async fn run(ws_url: &str, token: &str, room_name: &str) -> Result<()> {
     let read_task = tokio::spawn(async move {
         while let Some(msg) = ws_rx.next().await {
             match msg {
-                Ok(Message::Text(raw)) => {
-                    match serde_json::from_str::<ChatEvent>(&raw) {
-                        Ok(event) => {
-                            if process_server_event(event) {
-                                break;
-                            }
+                Ok(Message::Text(raw)) => match serde_json::from_str::<ChatEvent>(&raw) {
+                    Ok(event) => {
+                        if process_server_event(event) {
+                            break;
                         }
-                        Err(e) => eprintln!("deserialize error: {e}"),
                     }
-                }
+                    Err(e) => eprintln!("deserialize error: {e}"),
+                },
                 Ok(Message::Close(_)) => {
                     eprintln!("Server closed connection.");
                     break;
