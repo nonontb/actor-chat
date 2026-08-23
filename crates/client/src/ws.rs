@@ -10,12 +10,94 @@ use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{connect_async, tungstenite::client::IntoClientRequest};
 
+// ── Display helpers ───────────────────────────────────────────────────────────
+
+fn print_message(from: &str, content: &str, at: &str) {
+    println!("[{at}] {from}: {content}");
+}
+
+fn print_history_message(from: &str, content: &str, at: &str) {
+    println!("[history][{at}] {from}: {content}");
+}
+
+fn print_server_error(reason: &str) {
+    eprintln!("⚠ server: {reason}");
+}
+
+// ── Read-task logic ───────────────────────────────────────────────────────────
+
+/// Handles an incoming `ChatEvent` from the server.
+/// Returns `true` if the read loop should terminate.
+fn process_server_event(event: ChatEvent) -> bool {
+    match event {
+        ChatEvent::Message {
+            from,
+            content,
+            at,
+            ..
+        } => {
+            print_message(&from, &content, &at);
+            false
+        }
+        ChatEvent::Left { .. } => {
+            println!("✓ Left room.");
+            true
+        }
+        ChatEvent::Error { reason } => {
+            print_server_error(&reason);
+            false
+        }
+        ChatEvent::History { messages, .. } => {
+            for m in messages {
+                if let ChatEvent::Message {
+                    from, content, at, ..
+                } = m
+                {
+                    print_history_message(&from, &content, &at);
+                }
+            }
+            false
+        }
+        // Joined is only expected during the handshake phase, ignore here.
+        _ => false,
+    }
+}
+
+// ── Write-task logic ──────────────────────────────────────────────────────────
+
+/// Parses a user input line and pushes the matching `ClientEvent` frame into
+/// `outbox_tx`. Returns `true` if the write loop should terminate.
+async fn process_user_input(
+    line: &str,
+    room_id: i64,
+    outbox_tx: &mpsc::Sender<Message>,
+) -> bool {
+    if line == "/quit" {
+        return true;
+    }
+
+    let event = ClientEvent::Message {
+        room_id,
+        content: line.to_owned(),
+    };
+
+    let payload = match serde_json::to_string(&event) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("serialize error: {e}");
+            return false;
+        }
+    };
+
+    outbox_tx.send(Message::Text(payload.into())).await.is_err()
+}
+
+// ── Public entry-point ────────────────────────────────────────────────────────
+
 /// Connects to the WS endpoint, joins `room_name`, then runs the
 /// read + write tasks until the user quits or the server disconnects.
-///
-/// Returns the `room_id` assigned by the server after joining.
 pub async fn run(ws_url: &str, token: &str, room_name: &str) -> Result<()> {
-    // ── Connect ──────────────────────────────────────────────────────────
+    // ── Connect ───────────────────────────────────────────────────────────
     let mut req = ws_url.into_client_request().context("build WS request")?;
     req.headers_mut().insert(
         "Authorization",
@@ -27,7 +109,7 @@ pub async fn run(ws_url: &str, token: &str, room_name: &str) -> Result<()> {
     let (ws_stream, _) = connect_async(req).await.context("WS connect")?;
     let (mut ws_tx, mut ws_rx) = ws_stream.split();
 
-    // ── Join room ────────────────────────────────────────────────────────
+    // ── Join room ─────────────────────────────────────────────────────────
     let join_msg = serde_json::to_string(&ClientEvent::Join {
         room_name: room_name.to_owned(),
     })
@@ -78,44 +160,27 @@ pub async fn run(ws_url: &str, token: &str, room_name: &str) -> Result<()> {
 
     println!("Type a message and press Enter. Ctrl+C or /quit to exit.\n");
 
-    // ── Channels to coordinate read + write tasks ────────────────────────
-    // write_task sends outgoing WS frames through this channel.
+    // ── Channels ──────────────────────────────────────────────────────────
     let (outbox_tx, mut outbox_rx) = mpsc::channel::<Message>(32);
-    // Either task signals shutdown through this channel.
     let (quit_tx, mut quit_rx) = mpsc::channel::<()>(1);
 
     let quit_tx_for_read = quit_tx.clone();
     let quit_tx_for_write = quit_tx.clone();
 
-    // ── Read task: server → stdout ───────────────────────────────────────
+    // ── Read task: server → stdout ────────────────────────────────────────
     let read_task = tokio::spawn(async move {
         while let Some(msg) = ws_rx.next().await {
             match msg {
-                Ok(Message::Text(raw)) => match serde_json::from_str::<ChatEvent>(&raw) {
-                    Ok(ChatEvent::Message {
-                        from, content, at, ..
-                    }) => {
-                        println!("[{at}] {from}: {content}");
-                    }
-                    Ok(ChatEvent::Left { .. }) => {
-                        println!("✓ Left room.");
-                        break;
-                    }
-                    Ok(ChatEvent::Error { reason }) => {
-                        eprintln!("⚠ server: {reason}");
-                    }
-                    Ok(ChatEvent::History { messages, .. }) => {
-                        for m in messages {
-                            if let ChatEvent::Message {
-                                from, content, at, ..
-                            } = m
-                            {
-                                println!("[history][{at}] {from}: {content}");
+                Ok(Message::Text(raw)) => {
+                    match serde_json::from_str::<ChatEvent>(&raw) {
+                        Ok(event) => {
+                            if process_server_event(event) {
+                                break;
                             }
                         }
+                        Err(e) => eprintln!("deserialize error: {e}"),
                     }
-                    _ => {}
-                },
+                }
                 Ok(Message::Close(_)) => {
                     eprintln!("Server closed connection.");
                     break;
@@ -130,7 +195,7 @@ pub async fn run(ws_url: &str, token: &str, room_name: &str) -> Result<()> {
         let _ = quit_tx_for_read.send(()).await;
     });
 
-    // ── Write task: stdin → server ───────────────────────────────────────
+    // ── Write task: stdin → outbox ────────────────────────────────────────
     let outbox_tx_write = outbox_tx.clone();
     let write_task = tokio::spawn(async move {
         let stdin = BufReader::new(io::stdin());
@@ -141,32 +206,14 @@ pub async fn run(ws_url: &str, token: &str, room_name: &str) -> Result<()> {
             if line.is_empty() {
                 continue;
             }
-            if line == "/quit" {
-                break;
-            }
-            let event = ClientEvent::Message {
-                room_id: rid,
-                content: line,
-            };
-            let payload = match serde_json::to_string(&event) {
-                Ok(p) => p,
-                Err(e) => {
-                    eprintln!("serialize error: {e}");
-                    continue;
-                }
-            };
-            if outbox_tx_write
-                .send(Message::Text(payload.into()))
-                .await
-                .is_err()
-            {
+            if process_user_input(&line, rid, &outbox_tx_write).await {
                 break;
             }
         }
         let _ = quit_tx_for_write.send(()).await;
     });
 
-    // ── Pump task: drains outbox → ws_tx ────────────────────────────────
+    // ── Pump task: drains outbox → ws_tx ─────────────────────────────────
     let pump_task = tokio::spawn(async move {
         while let Some(msg) = outbox_rx.recv().await {
             if ws_tx.send(msg).await.is_err() {
@@ -175,7 +222,7 @@ pub async fn run(ws_url: &str, token: &str, room_name: &str) -> Result<()> {
         }
     });
 
-    // ── Wait for shutdown signal ─────────────────────────────────────────
+    // ── Wait for shutdown signal ──────────────────────────────────────────
     quit_rx.recv().await;
 
     // Send Leave before closing.
