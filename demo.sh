@@ -28,7 +28,7 @@ SESSION="actor-chat-demo"
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 SERVER_BIN="$ROOT/target/debug/server"
 CLIENT_BIN="$ROOT/target/debug/client"
-DB_URL="sqlite:$ROOT/db/chat.db"
+DB_URL="sqlite:$ROOT/db/blablah.db"
 
 DELAY_SHORT=1.5
 DELAY_MEDIUM=2.5
@@ -40,8 +40,23 @@ die()     { echo "✗ $*" >&2; exit 1; }
 require() { command -v "$1" &>/dev/null || die "'$1' not found — $2"; }
 
 # send <pane_index> <text>
-send() { tmux send-keys -t "${SESSION}:0.$1" "$2" Enter; }
+send()  { tmux send-keys -t "${SESSION}:0.$1" "$2" Enter; }
 pause() { sleep "${1:-$DELAY_SHORT}"; }
+
+# wait_server — poll GET /health until 200 or timeout (30s)
+wait_server() {
+    local url="http://127.0.0.1:8888/health"
+    local deadline=$((SECONDS + 30))
+    echo "→ Waiting for server to be ready…"
+    while (( SECONDS < deadline )); do
+        if curl -sf "$url" >/dev/null 2>&1; then
+            echo "✓ Server is up"
+            return 0
+        fi
+        sleep 0.5
+    done
+    die "Server did not become ready within 30 s"
+}
 
 # ── Preflight ─────────────────────────────────────────────────────────────────
 
@@ -55,7 +70,7 @@ require cargo "install Rust toolchain"
 
 echo "→ Resetting database…"
 mkdir -p "$ROOT/db"
-rm -f "$ROOT/db/chat.db"
+rm -f "$ROOT/db/blablah.db" "$ROOT/db/blablah.db-shm" "$ROOT/db/blablah.db-wal"
 DATABASE_URL="$DB_URL" sqlx database create --database-url "$DB_URL" 2>/dev/null || true
 DATABASE_URL="$DB_URL" sqlx migrate run    --database-url "$DB_URL"
 echo "✓ Database ready"
@@ -86,7 +101,7 @@ send 0 "clear && echo '=== SERVER ===' && DATABASE_URL='$DB_URL' '$SERVER_BIN'"
 
 # ALICE — joins general + random at startup (multi-room)
 (
-  sleep 2
+  wait_server
 
   send 1 "clear && echo '=== ALICE (multi-room demo) ==='"
   pause $DELAY_SHORT
@@ -120,7 +135,8 @@ send 0 "clear && echo '=== SERVER ===' && DATABASE_URL='$DB_URL' '$SERVER_BIN'"
 
 # BOB — starts in #general only, then joins #random live
 (
-  sleep 4
+  wait_server
+  sleep 2   # start 2s after Alice so her messages appear as history for Bob
 
   send 2 "clear && echo '=== BOB (joins second room live) ==='"
   pause $DELAY_SHORT
