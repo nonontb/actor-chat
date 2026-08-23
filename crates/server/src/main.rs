@@ -6,6 +6,8 @@ mod routes;
 #[cfg(test)]
 mod tests;
 
+use db::sqlite::Sqlite;
+
 use crate::error::handle_rejection;
 use crate::routes::chat_actor::ChatHandle;
 use crate::routes::user::UserHandle;
@@ -47,8 +49,11 @@ async fn main() -> anyhow::Result<()> {
         env::var("PORT")?.parse::<u16>()?,
     );
 
-    let user_handle = UserHandle::new().await?;
-    let chat_handle = ChatHandle::new().await?;
+    let db_path = env::var("DATABASE_URL")?;
+    let db = Sqlite::new(&db_path).await?;
+
+    let user_handle = UserHandle::new(db.clone());
+    let chat_handle = ChatHandle::new(db);
 
     let server =
         warp::serve(routes::all_routes(user_handle, chat_handle).recover(handle_rejection))

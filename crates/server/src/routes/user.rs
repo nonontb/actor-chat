@@ -3,7 +3,6 @@ use crate::routes::auth::with_auth;
 use crate::error::ActorError;
 use db::sqlite::Sqlite;
 use model::user::{LoginRequest, RegisterRequest, UserEvent, ValidSession};
-use std::env;
 use tokio::sync::{mpsc, oneshot};
 use warp::{Filter, Rejection, Reply};
 
@@ -41,19 +40,8 @@ struct UserActor {
 }
 
 impl UserActor {
-    async fn new(recv: mpsc::Receiver<UserMessage>) -> Result<Self, ActorError> {
-        Ok(Self {
-            listener: recv,
-            db: UserActor::db().await?,
-        })
-    }
-
-    async fn db() -> Result<Sqlite, ActorError> {
-        let db_path = env::var("DATABASE_URL").map_err(ActorError::from)?;
-        let db = Sqlite::new(db_path.as_str())
-            .await
-            .map_err(ActorError::from)?;
-        Ok(db)
+    fn new(recv: mpsc::Receiver<UserMessage>, db: Sqlite) -> Self {
+        Self { listener: recv, db }
     }
 
     async fn process_user_message(&mut self, user_message: UserMessage) {
@@ -184,20 +172,9 @@ pub struct UserHandle {
 }
 
 impl UserHandle {
-    pub async fn new() -> anyhow::Result<Self> {
+    pub fn new(db: Sqlite) -> Self {
         let (sender, receiver) = mpsc::channel(8);
-        let actor = UserActor::new(receiver).await?;
-        tokio::spawn(run_user_actor(actor));
-
-        Ok(Self { sender })
-    }
-
-    /// Bypass DATABASE_URL — for tests only.
-    #[cfg(test)]
-    pub async fn new_with_db(db: Sqlite) -> Self {
-        let (sender, receiver) = mpsc::channel(8);
-        let actor = UserActor { listener: receiver, db };
-        tokio::spawn(run_user_actor(actor));
+        tokio::spawn(run_user_actor(UserActor::new(receiver, db)));
         Self { sender }
     }
 }

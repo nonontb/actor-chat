@@ -31,8 +31,8 @@ pub async fn spawn_app() -> TestApp {
         .await
         .expect("in-memory DB failed");
 
-    let user_handle = UserHandle::new_with_db(db.clone()).await;
-    let chat_handle = ChatHandle::new_with_db(db).await;
+    let user_handle = UserHandle::new(db.clone());
+    let chat_handle = ChatHandle::new(db);
 
     TestApp { user_handle, chat_handle }
 }

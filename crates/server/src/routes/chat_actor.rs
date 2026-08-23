@@ -5,7 +5,7 @@ use db::member::RoomMemberRepository;
 use db::room::Room;
 use db::sqlite::Sqlite;
 use model::chat::ChatEvent;
-use std::{collections::HashMap, env};
+use std::collections::HashMap;
 use tokio::sync::{broadcast, mpsc, oneshot};
 
 // ---------------------------------------------------------------------------
@@ -88,19 +88,8 @@ struct ChatActor {
 }
 
 impl ChatActor {
-    async fn new(recv: mpsc::Receiver<ChatMessage>) -> Result<Self, ActorError> {
-        Ok(Self {
-            listener: recv,
-            db: ChatActor::connect_db().await?,
-            rooms: HashMap::new(),
-        })
-    }
-
-    async fn connect_db() -> Result<Sqlite, ActorError> {
-        let db_path = env::var("DATABASE_URL").map_err(ActorError::from)?;
-        Sqlite::new(db_path.as_str())
-            .await
-            .map_err(ActorError::from)
+    fn new(recv: mpsc::Receiver<ChatMessage>, db: Sqlite) -> Self {
+        Self { listener: recv, db, rooms: HashMap::new() }
     }
 
     async fn process(&mut self, msg: ChatMessage) {
@@ -275,19 +264,9 @@ pub struct ChatHandle {
 }
 
 impl ChatHandle {
-    pub async fn new() -> anyhow::Result<Self> {
+    pub fn new(db: Sqlite) -> Self {
         let (sender, receiver) = mpsc::channel(32);
-        let actor = ChatActor::new(receiver).await?;
-        tokio::spawn(run_chat_actor(actor));
-        Ok(Self { sender })
-    }
-
-    /// Bypass DATABASE_URL — for tests only.
-    #[cfg(test)]
-    pub async fn new_with_db(db: Sqlite) -> Self {
-        let (sender, receiver) = mpsc::channel(32);
-        let actor = ChatActor { listener: receiver, db, rooms: std::collections::HashMap::new() };
-        tokio::spawn(run_chat_actor(actor));
+        tokio::spawn(run_chat_actor(ChatActor::new(receiver, db)));
         Self { sender }
     }
 }
