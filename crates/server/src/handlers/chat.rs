@@ -113,39 +113,6 @@ pub async fn send_message(
     })
 }
 
-/// Fetch paginated history for a room.
-pub async fn get_history(
-    db: &(impl MessageRepository + Sync),
-    room_id: i64,
-    before_id: Option<i64>,
-    limit: u32,
-) -> Result<ChatEvent, ActorError> {
-    let rows = match before_id {
-        Some(bid) => db
-            .find_before(room_id, bid, limit)
-            .await
-            .map_err(ActorError::from)?,
-        None => db
-            .find_by_room(room_id, limit)
-            .await
-            .map_err(ActorError::from)?,
-    };
-
-    Ok(ChatEvent::History {
-        room_id,
-        messages: rows
-            .into_iter()
-            .map(|m| ChatEvent::Message {
-                id: m.id,
-                from: m.login,
-                room_id: m.room_id,
-                content: m.content,
-                at: m.created_at,
-            })
-            .collect(),
-    })
-}
-
 /// List all rooms.
 pub async fn list_rooms(db: &(impl RoomRepository + Sync)) -> Result<Vec<Room>, ActorError> {
     db.find_all().await.map_err(ActorError::from)
@@ -298,68 +265,6 @@ mod tests {
             assert_eq!(from, login);
             assert_eq!(rid, room_id);
             assert_eq!(content, "hello");
-        }
-    }
-
-    // ── get_history ───────────────────────────────────────────────────────────
-
-    #[tokio::test]
-    async fn get_history_without_cursor_returns_recent_messages() {
-        let db = db().await;
-        let (login, room_id) = setup(&db).await;
-
-        send_message(&db, login, room_id, "msg1".into())
-            .await
-            .unwrap();
-        send_message(&db, login, room_id, "msg2".into())
-            .await
-            .unwrap();
-
-        let event = get_history(&db, room_id, None, 10).await.unwrap();
-        assert!(matches!(event, ChatEvent::History { .. }));
-        if let ChatEvent::History { messages, .. } = event {
-            assert_eq!(messages.len(), 2);
-        }
-    }
-
-    #[tokio::test]
-    async fn get_history_with_cursor_returns_only_older_messages() {
-        let db = db().await;
-        let (login, room_id) = setup(&db).await;
-
-        send_message(&db, login, room_id, "oldest".into())
-            .await
-            .unwrap();
-        let pivot = if let ChatEvent::Message { id, .. } =
-            send_message(&db, login, room_id, "pivot".into())
-                .await
-                .unwrap()
-        {
-            id
-        } else {
-            panic!("expected Message event")
-        };
-        send_message(&db, login, room_id, "newest".into())
-            .await
-            .unwrap();
-
-        let event = get_history(&db, room_id, Some(pivot), 10).await.unwrap();
-        if let ChatEvent::History { messages, .. } = event {
-            assert_eq!(messages.len(), 1);
-            if let ChatEvent::Message { content, .. } = &messages[0] {
-                assert_eq!(content, "oldest");
-            }
-        }
-    }
-
-    #[tokio::test]
-    async fn get_history_returns_empty_for_room_with_no_messages() {
-        let db = db().await;
-        let (_, room_id) = setup(&db).await;
-
-        let event = get_history(&db, room_id, None, 10).await.unwrap();
-        if let ChatEvent::History { messages, .. } = event {
-            assert!(messages.is_empty());
         }
     }
 

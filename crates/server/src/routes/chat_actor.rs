@@ -41,13 +41,6 @@ pub(crate) enum ChatMessage {
         content: String,
         reply_to: oneshot::Sender<Result<(), ActorError>>,
     },
-    /// Request paginated history.
-    History {
-        room_id: i64,
-        before_id: Option<i64>,
-        limit: u32,
-        reply_to: oneshot::Sender<Result<ChatEvent, ActorError>>,
-    },
     /// List all rooms (discovery).
     ListRooms {
         reply_to: oneshot::Sender<Result<Vec<Room>, ActorError>>,
@@ -123,14 +116,6 @@ impl ChatActor {
                 reply_to,
             } => {
                 let _ = reply_to.send(self.send_message(login, room_id, content).await);
-            }
-            ChatMessage::History {
-                room_id,
-                before_id,
-                limit,
-                reply_to,
-            } => {
-                let _ = reply_to.send(self.get_history(room_id, before_id, limit).await);
             }
             ChatMessage::ListRooms { reply_to } => {
                 let _ = reply_to.send(chat_handler::list_rooms(&self.db).await);
@@ -234,18 +219,6 @@ impl ChatActor {
         Ok(())
     }
 
-    // -----------------------------------------------------------------------
-    // History — pure delegation
-    // -----------------------------------------------------------------------
-
-    async fn get_history(
-        &mut self,
-        room_id: i64,
-        before_id: Option<i64>,
-        limit: u32,
-    ) -> Result<ChatEvent, ActorError> {
-        chat_handler::get_history(&self.db, room_id, before_id, limit).await
-    }
 }
 
 async fn run_chat_actor(mut actor: ChatActor) {

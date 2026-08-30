@@ -24,15 +24,6 @@ pub fn process_server_event(event: ChatEvent, rooms: &RoomMap) -> bool {
             display::print_live(&rooms.read().unwrap(), room_id, &from, &content, &at);
             false
         }
-        ChatEvent::History { room_id, messages } => {
-            let guard = rooms.read().unwrap();
-            for m in messages {
-                if let ChatEvent::Message { from, content, at, .. } = m {
-                    display::print_history(&guard, room_id, &from, &content, &at);
-                }
-            }
-            false
-        }
         ChatEvent::Error { reason } => {
             eprintln!("⚠ server: {reason}");
             false

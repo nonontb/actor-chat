@@ -12,10 +12,6 @@ pub fn print_live(rooms: &HashMap<i64, String>, room_id: i64, from: &str, conten
     println!("{} [{at}] {from}: {content}", room_label(rooms, room_id));
 }
 
-pub fn print_history(rooms: &HashMap<i64, String>, room_id: i64, from: &str, content: &str, at: &str) {
-    println!("{} [history][{at}] {from}: {content}", room_label(rooms, room_id));
-}
-
 pub fn print_help() {
     println!("Commands:");
     println!("  /rooms                — list joined rooms");

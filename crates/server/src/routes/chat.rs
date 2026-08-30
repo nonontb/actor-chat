@@ -136,12 +136,6 @@ async fn handle_ws(ws: WebSocket, session: ValidSession, chat_handle: ChatHandle
                                 }
                             }
 
-                            ClientEvent::History { room_id, before_id, limit } => {
-                                match history(&chat_handle, room_id, before_id, limit).await {
-                                    Ok(event) => send_event(&mut ws_tx, &event).await,
-                                    Err(e) => send_error(&mut ws_tx, e.to_string()).await,
-                                }
-                            }
                         }
                     }
                     Some(Ok(msg)) if msg.is_close() => {
@@ -256,27 +250,6 @@ async fn send_message(
             login: session.login.clone(),
             room_id,
             content,
-            reply_to: tx,
-        })
-        .await
-        .map_err(|_| crate::error::ActorError::ActorDropped)?;
-    rx.await
-        .map_err(|_| crate::error::ActorError::ChannelDropped)?
-}
-
-async fn history(
-    chat_handle: &ChatHandle,
-    room_id: i64,
-    before_id: Option<i64>,
-    limit: u32,
-) -> Result<ChatEvent, crate::error::ActorError> {
-    let (tx, rx) = oneshot::channel();
-    chat_handle
-        .sender
-        .send(ChatMessage::History {
-            room_id,
-            before_id,
-            limit,
             reply_to: tx,
         })
         .await
