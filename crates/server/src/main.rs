@@ -6,6 +6,7 @@ mod routes;
 #[cfg(test)]
 mod tests;
 
+use db::session::SessionRepository;
 use db::sqlite::Sqlite;
 
 use crate::error::handle_rejection;
@@ -51,6 +52,7 @@ async fn main() -> anyhow::Result<()> {
 
     let db_path = env::var("DATABASE_URL")?;
     let db = Sqlite::new(&db_path).await?;
+    let cleanup_db = db.clone();
 
     let user_handle = UserHandle::new(db.clone());
     let chat_handle = ChatHandle::new(db);
@@ -71,6 +73,10 @@ async fn main() -> anyhow::Result<()> {
 
     crtl_c_task.await?;
 
-    tracing::info!("Server shutdown ");
+    if let Err(e) = cleanup_db.clear_sessions().await {
+        tracing::warn!("Failed to clear sessions on shutdown: {e}");
+    }
+
+    tracing::info!("Server shutdown");
     Ok(())
 }
